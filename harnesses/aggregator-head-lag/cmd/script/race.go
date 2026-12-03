@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json"
+	"os"
 	"math"
 	"sort"
 	"sync"
@@ -295,6 +297,7 @@ func (b *raceBook) closeLocked(e *raceEntry, k string) {
 			RecordHeadLag(o.aggregator, e.chain, o.lagBlocks, raceLagSeconds(delta), e.region, hash)
 		}
 	}
+	raceDump(e, hash)
 	e.closed = true
 	e.closedAt = time.Now()
 	if providers < 2 {
@@ -376,4 +379,28 @@ func marginBand(d time.Duration) string {
 		return "le100ms"
 	}
 	return "gt100ms"
+}
+
+// raceDump appends one JSON line per closed race when RACE_DUMP names a file.
+// Bench fork only: it reads the race, never changes it.
+var raceDumpMu sync.Mutex
+
+func raceDump(e *raceEntry, hash string) {
+	path := os.Getenv("RACE_DUMP")
+	if path == "" {
+		return
+	}
+	arr := map[string]int64{}
+	for _, o := range e.obs {
+		arr[o.aggregator] = o.at.UnixMicro()
+	}
+	b, _ := json.Marshal(map[string]any{"chain": e.chain, "region": e.region, "hash": hash, "at_us": arr})
+	raceDumpMu.Lock()
+	defer raceDumpMu.Unlock()
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	f.Write(append(b, '\n'))
 }
